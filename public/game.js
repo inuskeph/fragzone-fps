@@ -664,7 +664,7 @@ function handleServerMessage(data) {
         if (id !== myId) {
           otherPlayers[id] = { ...data.players[id], mesh: null, targetPos: new THREE.Vector3(data.players[id].x, data.players[id].y, data.players[id].z) };
           otherPlayers[id].mesh = createPlayerMesh(id);
-          otherPlayers[id].mesh.position.set(data.players[id].x, data.players[id].y - PLAYER_HEIGHT, data.players[id].z);
+          otherPlayers[id].mesh.position.set(data.players[id].x, data.players[id].y - 0.7, data.players[id].z);
         }
       });
       updatePlayerCount(); updateWeaponUI();
@@ -675,7 +675,7 @@ function handleServerMessage(data) {
       if (p.id === myId) return;
       otherPlayers[p.id] = { ...p, mesh: null, targetPos: new THREE.Vector3(p.x, p.y, p.z) };
       otherPlayers[p.id].mesh = createPlayerMesh(p.id);
-      otherPlayers[p.id].mesh.position.set(p.x, p.y - PLAYER_HEIGHT, p.z);
+      otherPlayers[p.id].mesh.position.set(p.x, p.y - 0.7, p.z);
       updatePlayerCount();
       addKillFeedEntry(`${p.username} joined`, true);
       break;
@@ -988,9 +988,15 @@ function animate() {
   // Interpolate other players
   Object.values(otherPlayers).forEach((player) => {
     if (player.mesh && player.targetPos) {
-      player.mesh.position.lerp(
-        new THREE.Vector3(player.targetPos.x, player.targetPos.y - PLAYER_HEIGHT, player.targetPos.z), 0.15
+      // Position mesh so body center is at player eye height - 0.5
+      // targetPos.y is the player's eye/camera height (1.5 from ground)
+      // We want mesh center at (targetPos.y - 0.7) so body spans from feet to neck
+      const targetMeshPos = new THREE.Vector3(
+        player.targetPos.x,
+        player.targetPos.y - 0.7,
+        player.targetPos.z
       );
+      player.mesh.position.lerp(targetMeshPos, 0.25);
       if (player.rotationY !== undefined) player.mesh.rotation.y = player.rotationY;
     }
   });
