@@ -470,9 +470,14 @@ function shoot() {
   if (localPlayer.ammo <= 0) { reload(); return; }
 
   const wData = WEAPONS[localPlayer.weapon];
-  if (!wData) return;
+  // Fallback weapon data if WEAPONS not loaded yet
+  const fireRate = wData ? wData.fireRate : 400;
+  const spread = wData ? wData.spread : 0.01;
+  const pellets = wData ? (wData.pellets || 1) : 1;
+  const weaponDamage = wData ? wData.damage : 20;
+
   const now = Date.now();
-  if (now - lastShootTime < wData.fireRate) return;
+  if (now - lastShootTime < fireRate) return;
   lastShootTime = now;
 
   localPlayer.ammo--;
@@ -484,33 +489,47 @@ function shoot() {
   const origin = new THREE.Vector3();
   camera.getWorldPosition(origin);
 
-  // Apply spread
-  const pellets = wData.pellets || 1;
+  // Apply spread and detect hits
   for (let p = 0; p < pellets; p++) {
     const dir = direction.clone();
-    dir.x += (Math.random() - 0.5) * wData.spread;
-    dir.y += (Math.random() - 0.5) * wData.spread;
-    dir.z += (Math.random() - 0.5) * wData.spread;
+    dir.x += (Math.random() - 0.5) * spread;
+    dir.y += (Math.random() - 0.5) * spread;
+    dir.z += (Math.random() - 0.5) * spread;
     dir.normalize();
 
-    // Raycast
-    const raycaster = new THREE.Raycaster(origin, dir, 0, 150);
+    // Raycast against other player meshes
+    const raycaster = new THREE.Raycaster(origin.clone(), dir, 0, 150);
     const playerMeshes = [];
     Object.keys(otherPlayers).forEach((id) => {
-      if (otherPlayers[id].mesh) playerMeshes.push(otherPlayers[id].mesh);
+      if (otherPlayers[id].mesh && otherPlayers[id].mesh.visible) {
+        playerMeshes.push(otherPlayers[id].mesh);
+      }
     });
+
     const intersects = raycaster.intersectObjects(playerMeshes, true);
     if (intersects.length > 0) {
-      let hitMesh = intersects[0].object;
-      while (hitMesh.parent && !hitMesh.userData.playerId) hitMesh = hitMesh.parent;
-      const hitPlayerId = hitMesh.userData.playerId;
+      // Find which player was hit by traversing up to find playerId
+      let hitPlayerId = null;
+      for (let i = 0; i < intersects.length; i++) {
+        let obj = intersects[i].object;
+        // Walk up the parent chain to find the group with playerId
+        while (obj) {
+          if (obj.userData && obj.userData.playerId) {
+            hitPlayerId = obj.userData.playerId;
+            break;
+          }
+          obj = obj.parent;
+        }
+        if (hitPlayerId) break;
+      }
+
       if (hitPlayerId) {
-        let dmg = wData.damage;
+        let dmg = weaponDamage;
         if (localPlayer.doubleDamage) dmg *= 2;
         socket.sendJSON({ type: 'playerHit', targetId: hitPlayerId, damage: dmg, weapon: localPlayer.weapon });
       }
     }
-    createBulletTrail(origin, dir);
+    createBulletTrail(origin.clone(), dir);
   }
 
   createMuzzleFlash();
@@ -527,36 +546,38 @@ function shoot() {
 function reload() {
   if (localPlayer.isReloading) return;
   const wData = WEAPONS[localPlayer.weapon];
-  if (!wData || localPlayer.ammo === wData.maxAmmo) return;
+  const maxAmmo = wData ? wData.maxAmmo : 12;
+  const reloadTime = wData ? wData.reloadTime : 1500;
+  if (localPlayer.ammo === maxAmmo) return;
   localPlayer.isReloading = true;
   document.getElementById('ammo-current').textContent = '...';
   sounds.playReload();
   setTimeout(() => {
-    localPlayer.ammo = wData.maxAmmo;
-    localPlayer.maxAmmo = wData.maxAmmo;
+    localPlayer.ammo = maxAmmo;
+    localPlayer.maxAmmo = maxAmmo;
     localPlayer.isReloading = false;
     updateAmmoDisplay();
-  }, wData.reloadTime);
+  }, reloadTime);
 }
 
 
 function createMuzzleFlash() {
-  const flash = new THREE.PointLight(0xffaa00, 3, 5);
+  const flash = new THREE.PointLight(0xffaa00, 5, 8);
   const pos = new THREE.Vector3(); camera.getWorldPosition(pos);
   const dir = new THREE.Vector3(0, 0, -1);
   dir.applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()));
   flash.position.copy(pos).add(dir.multiplyScalar(1));
   scene.add(flash);
-  setTimeout(() => scene.remove(flash), 50);
+  setTimeout(() => scene.remove(flash), 80);
 }
 
 function createBulletTrail(origin, direction) {
   const end = origin.clone().add(direction.clone().multiplyScalar(60));
-  const geo = new THREE.BufferGeometry().setFromPoints([origin, end]);
-  const mat = new THREE.LineBasicMaterial({ color: 0xffff44, transparent: true, opacity: 0.5 });
+  const geo = new THREE.BufferGeometry().setFromPoints([origin.clone(), end]);
+  const mat = new THREE.LineBasicMaterial({ color: 0xffff44, transparent: true, opacity: 0.8 });
   const line = new THREE.Line(geo, mat);
   scene.add(line);
-  setTimeout(() => scene.remove(line), 60);
+  setTimeout(() => scene.remove(line), 150);
 }
 
 function showHitMarker() {
@@ -574,17 +595,17 @@ function showDamageOverlay() {
 function createPlayerMesh(id) {
   const group = new THREE.Group();
   group.userData.playerId = id;
-  // Body
-  const bodyGeo = new THREE.BoxGeometry(0.6, 1.2, 0.4);
+  // Body - make hitbox bigger for easier hits
+  const bodyGeo = new THREE.BoxGeometry(0.8, 1.4, 0.6);
   const bodyMat = new THREE.MeshLambertMaterial({ color: 0xe94560 });
   const body = new THREE.Mesh(bodyGeo, bodyMat);
   body.castShadow = true; body.userData.playerId = id;
   group.add(body);
   // Head
-  const headGeo = new THREE.SphereGeometry(0.25, 8, 8);
+  const headGeo = new THREE.SphereGeometry(0.3, 8, 8);
   const headMat = new THREE.MeshLambertMaterial({ color: 0xffcc99 });
   const head = new THREE.Mesh(headGeo, headMat);
-  head.position.y = 0.85; head.castShadow = true; head.userData.playerId = id;
+  head.position.y = 0.95; head.castShadow = true; head.userData.playerId = id;
   group.add(head);
   // Gun
   const gunGeo = new THREE.BoxGeometry(0.08, 0.08, 0.45);
@@ -600,7 +621,8 @@ function createPlayerMesh(id) {
   ctx.fillText(otherPlayers[id]?.username || 'Player', 128, 40);
   const tex = new THREE.CanvasTexture(canvas);
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
-  sprite.position.y = 1.4; sprite.scale.set(2, 0.5, 1);
+  sprite.position.y = 1.6; sprite.scale.set(2, 0.5, 1);
+  sprite.userData.playerId = id; // Important: set playerId on sprite too
   group.add(sprite);
   scene.add(group);
   return group;
